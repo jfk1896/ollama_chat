@@ -4,12 +4,12 @@ A single-page chat for the Ollama API on the same computer. Python's standard li
 
 The page listens on `127.0.0.1:8080` only. Open it at http://127.0.0.1:8080/
 
-It was used with Ollama 0.40.16 and the official tags `qwen3.5:4b` and `qwen3.5:2b`. Qwen3.5 needs Ollama 0.30 or newer.
+It was used with Ollama 0.40.16 and the official tags `qwen3.5:4b`, `qwen3.5:2b`, and `qwen3:0.6b`. Qwen3.5 needs Ollama 0.30 or newer.
 
 ## What the page does
 
 - The model list comes from Ollama. It selects `qwen3.5:4b` when that tag is installed, otherwise `qwen3.5:2b`.
-- Thinking is a checkbox and starts unchecked. These two models accept only on or off. The page sends `think: false` until you turn the box on.
+- Thinking is a checkbox and starts unchecked. These models accept only on or off. The page sends `think: false` until you turn the box on.
 - Streaming is a checkbox and starts unchecked. Off waits for the finished reply. On shows the reply as it is written. The model does the same work either way.
 - A gauge shows tokens used and tokens left against the context length Ollama reports for the loaded model. The numbers start at 8,192 until a model is loaded. The bar turns orange at 90%.
 - A timer runs from Send until the reply finishes. A comparison line keeps the latest finished time for each model across New chat.
@@ -17,6 +17,7 @@ It was used with Ollama 0.40.16 and the official tags `qwen3.5:4b` and `qwen3.5:
 - A refresh keeps the open conversation and the saved list in this browser.
 - The page follows the end of a reply while you are already there. Scrolling up leaves the view where you put it.
 - A fenced code block shows the language at the top left and colours keywords, strings, comments, and numbers. Copy stays at the top right. Inline code stays plain.
+- Attach reads a plain-text file in the browser and sends that text with the question. The model does not see a file path. PDF, Word, and spreadsheet files are refused. A file over about 24,000 characters is refused so it can fit in the 8,192-token context with room for the reply.
 
 With Thinking unchecked, Ollama does not open a separate thinking trace. The model can still write a long step-by-step answer in the reply itself.
 
@@ -26,8 +27,9 @@ With Thinking unchecked, Ollama does not open a separate thinking trace. The mod
 |---|---|---|
 | qwen3.5:4b | 3.3 GB | about 3.4 GB |
 | qwen3.5:2b | 2.7 GB | about 2.5 GB |
+| qwen3:0.6b | 522 MB | about 1.5 GB |
 
-Ollama keeps one model loaded. The other tag stays on disk until you select it. Pull the 4B tag if you want the stronger reasoner. Pull the 2B tag as well when you want the comparison line to cover both.
+Ollama keeps one model loaded. The other tags stay on disk until you select them. Pull the 4B tag if you want the stronger reasoner. Pull the 2B tag as well when you want the comparison line to cover both. `qwen3:0.6b` is the previous Qwen3 generation: text only, much faster, and weaker at reasoning. There is no `qwen3.0:0.6b` tag.
 
 Leave a few extra gigabytes free for Ollama's own files. A machine with 8 GB of RAM can run the 4B tag if the desktop is light. 16 GB is an easy fit.
 
@@ -72,9 +74,10 @@ systemctl show ollama -p Environment
 ```bash
 ollama pull qwen3.5:4b
 ollama pull qwen3.5:2b
+ollama pull qwen3:0.6b
 ```
 
-Skip the 2B pull if you only want the 4B model. Check them with:
+Skip the 2B or 0.6B pull if you only want the 4B model. Any tag you pull appears in the model menu. The page still opens on `qwen3.5:4b` when that tag is installed. Check them with:
 
 ```bash
 ollama list

@@ -162,10 +162,12 @@
     position: sticky;
     bottom: 0;
     display: flex;
+    flex-direction: column;
     gap: 8px;
     padding: 12px 0 16px;
     background: linear-gradient(var(--paper), var(--paper) 70%);
   }
+  .composer-line { display: flex; gap: 8px; align-items: flex-end; }
   textarea {
     flex: 1;
     min-height: 52px;
@@ -178,6 +180,28 @@
     font-size: 18px;
   }
   form button { align-self: end; padding: 10px 14px; }
+  .attach-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    font-size: 16px;
+    color: var(--muted);
+  }
+  .attach-row[hidden] { display: none; }
+  .attach-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #attach-remove { font-size: 16px; padding: 6px 10px; }
+  .attach-note { margin: 0; font-size: 16px; color: #f0a8a8; }
+  .attach-note[hidden] { display: none; }
+  details.attached { margin-top: 8px; }
+  details.attached summary { cursor: pointer; color: var(--muted); font-size: 16px; }
+  .body pre.file-body { padding: 10px 12px; max-height: 12rem; overflow: auto; margin: 8px 0 0; }
   .err { color: #f0a8a8; }
   body { display: flex; align-items: flex-start; }
   .history {
@@ -310,8 +334,17 @@
   <p class="note">This page talks only to Ollama on this computer. The first reply after a model has been idle waits while the weights are read from disk.</p>
 </main>
 <form id="ask">
-  <textarea id="text" rows="2" placeholder="Ask a question" autofocus></textarea>
-  <button id="send" type="submit">Send</button>
+  <div id="attach-row" class="attach-row" hidden>
+    <span id="attach-name"></span>
+    <button type="button" id="attach-remove">Remove</button>
+  </div>
+  <p id="attach-note" class="attach-note" hidden></p>
+  <div class="composer-line">
+    <textarea id="text" rows="2" placeholder="Ask a question, or attach a text file" autofocus></textarea>
+    <button id="attach" type="button">Attach</button>
+    <button id="send" type="submit">Send</button>
+  </div>
+  <input id="file" type="file" hidden accept=".txt,.csv,.tsv,.json,.jsonl,.md,.log,.xml,.html,.htm,.yml,.yaml,.sql,.py,.js,.css,.sh,text/*">
 </form>
 </div>
 <div id="save-dialog" class="save-dialog" hidden>
@@ -347,7 +380,14 @@ const historyEmpty = document.getElementById("history-empty");
 const saveDialog = document.getElementById("save-dialog");
 const saveLead = document.getElementById("save-lead");
 const saveName = document.getElementById("save-name");
+const attachRow = document.getElementById("attach-row");
+const attachName = document.getElementById("attach-name");
+const attachNote = document.getElementById("attach-note");
+const fileInput = document.getElementById("file");
 const lastTimes = {};
+const MAX_FILE_CHARS = 24000;
+const ATTACH_FALLBACK = "Parse the attached file.";
+let attached = null;
 let savedModel = "";
 let saveTimer = 0;
 let activeId = "";
@@ -768,7 +808,8 @@ function saveChat() {
       model: msg.model || "",
       thinking: msg.thinking || "",
       meta: msg.meta || "",
-      error: msg.error || ""
+      error: msg.error || "",
+      fileName: msg.fileName || ""
     })),
     contextUsed: contextUsed,
     contextLimit: contextLimit,
@@ -797,7 +838,11 @@ function storedMessages(list) {
     if (typeof item.content !== "string") continue;
     if (item.role === "user") {
       if (!item.content) continue;
-      out.push({ role: "user", content: item.content });
+      const userMsg = { role: "user", content: item.content };
+      if (typeof item.fileName === "string" && item.fileName) {
+        userMsg.fileName = item.fileName.slice(0, 180);
+      }
+      out.push(userMsg);
       continue;
     }
     const msg = {
@@ -868,7 +913,9 @@ function chatDirty() {
 
 function suggestName(list) {
   const first = (list || []).find((msg) => msg.role === "user" && msg.content);
-  const text = (first ? first.content : "").replace(/\s+/g, " ").trim();
+  let text = first ? instructionText(first) : "";
+  if (first && first.fileName && (!text || text === ATTACH_FALLBACK)) text = first.fileName;
+  text = text.replace(/\s+/g, " ").trim();
   if (!text) return "Saved chat";
   let name = text.split(" ").slice(0, 5).join(" ");
   name = name.replace(/[.,:;!?]+$/g, "");
@@ -999,6 +1046,7 @@ function startFresh() {
   showTranscript();
   renderHistory();
   saveChat();
+  clearAttachment();
   text.focus({ preventScroll: true });
 }
 
@@ -1023,6 +1071,7 @@ function openSaved(id) {
   saveChat();
   followOutput = true;
   scrollPageToEnd();
+  clearAttachment();
   text.focus({ preventScroll: true });
 }
 
@@ -1079,10 +1128,37 @@ function finishLeave(save) {
   if (next) next();
 }
 
+function instructionText(msg) {
+  if (!msg || typeof msg.content !== "string") return "";
+  if (!msg.fileName) return msg.content;
+  const marker = "\n\nAttached file: " + msg.fileName + "\n\n";
+  const at = msg.content.indexOf(marker);
+  return at >= 0 ? msg.content.slice(0, at) : msg.content;
+}
+
+function attachedText(msg) {
+  const marker = "\n\nAttached file: " + msg.fileName + "\n\n";
+  const at = msg.content.indexOf(marker);
+  return at >= 0 ? msg.content.slice(at + marker.length) : "";
+}
+
 function renderTurn(msg) {
   if (msg.role === "user") {
     const userBody = addArticle("You", "user");
-    userBody.innerHTML = renderMarkdown(msg.content || "");
+    const instruction = msg.fileName ? instructionText(msg) : (msg.content || "");
+    if (instruction) userBody.innerHTML = renderMarkdown(instruction);
+    if (msg.fileName) {
+      const details = document.createElement("details");
+      details.className = "attached";
+      const summary = document.createElement("summary");
+      const bodyText = attachedText(msg);
+      summary.textContent = msg.fileName + " · " + bodyText.length.toLocaleString() + " characters";
+      const pre = document.createElement("pre");
+      pre.className = "file-body";
+      pre.textContent = bodyText;
+      details.append(summary, pre);
+      userBody.appendChild(details);
+    }
     return { body: userBody };
   }
   const body = addArticle(msg.model || "Model");
@@ -1203,10 +1279,12 @@ function takeStats(msg) {
   };
 }
 
-async function ask(prompt) {
+async function ask(prompt, fileName) {
   const gen = chatGen;
   const modelName = modelSelect.value;
-  messages.push({ role: "user", content: prompt });
+  const userMsg = { role: "user", content: prompt };
+  if (fileName) userMsg.fileName = fileName;
+  messages.push(userMsg);
   renderTurn(messages[messages.length - 1]);
   saveChat();
 
@@ -1362,16 +1440,115 @@ async function ask(prompt) {
   }
 }
 
+function fileExt(name) {
+  const base = String(name || "").split(/[/\\]/).pop();
+  const dot = base.lastIndexOf(".");
+  return dot >= 0 ? base.slice(dot + 1).toLowerCase() : "";
+}
+
+function fileBase(name) {
+  return String(name || "file").split(/[/\\]/).pop().slice(0, 180) || "file";
+}
+
+function rejectedFile(file) {
+  const ext = fileExt(file.name);
+  const binary = /^(pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|zip|gz|7z|mp3|mp4|wav|ogg|woff2?|ttf|otf|bin|exe)$/;
+  if (binary.test(ext)) return true;
+  const type = (file.type || "").toLowerCase();
+  if (!type || type === "application/octet-stream") return false;
+  if (type.startsWith("text/")) return false;
+  if (type === "application/json" || type === "application/xml" || type === "application/javascript") return false;
+  if ((ext === "csv" || ext === "tsv") && type.indexOf("excel") !== -1) return false;
+  const textExt = /^(txt|md|csv|tsv|json|jsonl|log|xml|html|htm|css|js|mjs|ts|py|sql|ya?ml|toml|ini|sh|bash|text|rst|cfg|conf|rb|go|rs|java|c|h|cpp|hpp|php)$/;
+  return !textExt.test(ext);
+}
+
+function showAttachNote(message) {
+  attachNote.hidden = !message;
+  attachNote.textContent = message || "";
+}
+
+function renderAttachment() {
+  if (!attached) {
+    attachRow.hidden = true;
+    attachName.textContent = "";
+    return;
+  }
+  attachRow.hidden = false;
+  attachName.textContent = attached.name + " · " + attached.text.length.toLocaleString() + " characters";
+}
+
+function clearAttachment() {
+  attached = null;
+  fileInput.value = "";
+  renderAttachment();
+  showAttachNote("");
+}
+
+function composeAttachment(typed, file) {
+  return (typed || ATTACH_FALLBACK) + "\n\nAttached file: " + file.name + "\n\n" + file.text;
+}
+
+document.getElementById("attach").addEventListener("click", () => {
+  fileInput.click();
+});
+
+document.getElementById("attach-remove").addEventListener("click", () => {
+  clearAttachment();
+  text.focus({ preventScroll: true });
+});
+
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files && fileInput.files[0];
+  fileInput.value = "";
+  if (!file) return;
+  if (rejectedFile(file)) {
+    showAttachNote(fileBase(file.name) + " is not plain text. Save it as .txt or .csv first.");
+    return;
+  }
+  if (file.size > MAX_FILE_CHARS * 4) {
+    showAttachNote(fileBase(file.name) + " is too large. This chat can attach about " + MAX_FILE_CHARS.toLocaleString() + " characters.");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const raw = String(reader.result || "").replace(/^\uFEFF/, "");
+    if (raw.indexOf("\0") !== -1) {
+      showAttachNote(fileBase(file.name) + " is not plain text. Save it as .txt or .csv first.");
+      return;
+    }
+    if (!raw.trim()) {
+      showAttachNote(fileBase(file.name) + " is empty.");
+      return;
+    }
+    if (raw.length > MAX_FILE_CHARS) {
+      showAttachNote(fileBase(file.name) + " is " + raw.length.toLocaleString() + " characters. This chat can attach about " + MAX_FILE_CHARS.toLocaleString() + ". Use a smaller piece.");
+      return;
+    }
+    attached = { name: fileBase(file.name), text: raw };
+    renderAttachment();
+    showAttachNote("");
+  };
+  reader.onerror = () => {
+    showAttachNote("Could not read " + fileBase(file.name) + ".");
+  };
+  reader.readAsText(file);
+});
+
 form.addEventListener("submit", (ev) => {
   ev.preventDefault();
   if (controller) {
     controller.abort();
     return;
   }
-  const prompt = text.value.trim();
-  if (!prompt) return;
+  const typed = text.value.trim();
+  if (!typed && !attached) return;
+  const file = attached;
+  const prompt = file ? composeAttachment(typed, file) : typed;
+  const fileName = file ? file.name : "";
   text.value = "";
-  ask(prompt);
+  clearAttachment();
+  ask(prompt, fileName);
 });
 
 text.addEventListener("keydown", (ev) => {
